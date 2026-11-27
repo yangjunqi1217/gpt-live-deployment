@@ -1,5 +1,7 @@
 # GPT‑Live 自建部署包
 
+**[下载部署包 v0.1.0（ZIP）](https://github.com/yangjunqi1217/gpt-live-deployment/releases/download/v0.1.0/gpt-live-deployment-v0.1.0.zip)** · [查看全部发布版本](https://github.com/yangjunqi1217/gpt-live-deployment/releases)
+
 在自己的 Linux 服务器部署 `codex-proxy-rs`，用自己的 ChatGPT 账号完成 Codex OAuth，再从网关创建 Client Key。客户端用自己的 Base URL 和 Client Key 发起 GPT‑Live 语音会话。网关负责鉴权和 WebRTC 建连，语音由客户端与上游通过 WebRTC 收发。
 
 ```text
