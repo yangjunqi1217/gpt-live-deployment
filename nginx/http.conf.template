@@ -1,0 +1,14 @@
+server {
+    listen 80;
+    server_name LIVE_HOST;
+    server_tokens off;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/gpt-live-acme;
+        try_files $uri =404;
+    }
+
+    location / {
+        return 404;
+    }
+}

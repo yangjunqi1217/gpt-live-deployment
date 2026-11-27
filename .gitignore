@@ -1,0 +1,14 @@
+.DS_Store
+.env
+.env.*
+.runtime/
+/codex-proxy-rs/
+node_modules/
+auth.json
+client-key
+admin-password
+*.key
+*.pem
+*.wav
+*.pcm
+!/voice-test/prompt.pcm

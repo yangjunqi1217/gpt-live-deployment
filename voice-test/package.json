@@ -1,0 +1,7 @@
+{
+  "dependencies": {
+    "@roamhq/wrtc": "0.10.0"
+  },
+  "name": "gpt-live-client",
+  "private": true
+}
