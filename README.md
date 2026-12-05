@@ -1,6 +1,6 @@
 # GPT‑Live 自建部署包
 
-**[下载部署包 v0.1.0（ZIP）](https://github.com/yangjunqi1217/gpt-live-deployment/releases/download/v0.1.0/gpt-live-deployment-v0.1.0.zip)** · [查看全部发布版本](https://github.com/yangjunqi1217/gpt-live-deployment/releases)
+**[下载部署包 v0.1.1（ZIP）](https://github.com/yangjunqi1217/gpt-live-deployment/releases/download/v0.1.1/gpt-live-deployment-v0.1.1.zip)** · [查看全部发布版本](https://github.com/yangjunqi1217/gpt-live-deployment/releases)
 
 在自己的 Linux 服务器部署 `codex-proxy-rs`，用自己的 ChatGPT 账号完成 Codex OAuth，再从网关创建 Client Key。客户端用自己的 Base URL 和 Client Key 发起 GPT‑Live 语音会话。网关负责鉴权和 WebRTC 建连，语音由客户端与上游通过 WebRTC 收发。
 
@@ -11,7 +11,7 @@
 
 这个包固定使用已实测的 `codex-proxy-rs 3.54.5`。语音请求走各自的 Codex OAuth 账号，能否建连取决于该账号的套餐、语音权限、用量和网络。此版本的语音调度会跳过已识别为 Free 的账号。本包里的 Client Key 指网关自己的调用凭据，由部署者在后台生成。 [上游版本](https://github.com/zyycn/codex-proxy-rs/releases/tag/v3.54.5) · [Codex Live 接口说明](https://github.com/zyycn/codex-proxy-rs/blob/v3.54.5/docs/api.md#codex-live-语音通话)
 
-可以从仓库的 Releases 下载 `gpt-live-deployment-v0.1.0.zip`，也可以直接克隆仓库后按以下步骤操作。部署包的版本独立于网关的版本。
+可以从仓库的 Releases 下载 `gpt-live-deployment-v0.1.1.zip`，也可以直接克隆仓库后按以下步骤操作。部署包的版本独立于网关的版本。
 
 ## 1. 启动网关
 
@@ -62,6 +62,17 @@ node call.mjs
 ffmpeg -i question.wav -ar 48000 -ac 1 -f s16le question.pcm
 node call.mjs question.pcm
 ```
+
+### 直接输入文本，接收 GPT‑Live 语音
+
+已部署网关的客户端继续使用原来的 Base URL 和 Client Key。运行 `npm ci` 后，在 `voice-test` 目录执行以下命令。把示例地址换成自己的网关地址，Key 沿用本目录的 `client-key` 文件，也可通过 `LIVE_KEY_FILE` 指定文件路径。
+
+```bash
+export LIVE_BASE_URL=https://live.example.com/v1
+node call.mjs --text '请算出九乘八，只用中文说出答案。'
+```
+
+脚本通过 `POST /v1/live` 建立 `client` 委托会话，再通过 WebRTC 数据通道发送 `session.context.append`，其中 `channel` 为 `speakable`，内容为 `input_text`。GPT‑Live 的语音保存在 `text-reply.wav`，可用 `LIVE_REPLY_FILE` 指定路径。`outputText` 是有转写事件时附带的语音转写。公网 HTTPS 已配置且客户端出口在白名单内时，可直接调用。 [Codex 事件协议](https://github.com/openai/codex/blob/main/codex-rs/codex-api/src/endpoint/realtime_websocket/protocol.rs)
 
 ## 4. 需要免 SSH 时启用 HTTPS
 

@@ -2,6 +2,13 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
+const inputArg = process.argv[2];
+const textMode = inputArg === '--text';
+const text = textMode ? process.argv.slice(3).join(' ').trim() : '';
+if (textMode && !text) {
+  throw new Error('用法：node call.mjs --text "请用语音回答的问题"');
+}
+
 const base = new URL(process.env.LIVE_BASE_URL || 'http://127.0.0.1:18081/v1');
 const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname);
 if (base.pathname.replace(/\/$/, '') !== '/v1' || base.search || base.hash || base.username || base.password ||
@@ -9,7 +16,7 @@ if (base.pathname.replace(/\/$/, '') !== '/v1' || base.search || base.hash || ba
   throw new Error('LIVE_BASE_URL 应为 https://主机/v1 或本机隧道的 http://127.0.0.1:端口/v1。');
 }
 const keyFile = process.env.LIVE_KEY_FILE || new URL('./client-key', import.meta.url);
-const replyFile = process.env.LIVE_REPLY_FILE || new URL('./reply.wav', import.meta.url);
+const replyFile = process.env.LIVE_REPLY_FILE || new URL(textMode ? './text-reply.wav' : './reply.wav', import.meta.url);
 const key = (process.env.LIVE_CLIENT_KEY ?? await readFile(keyFile, 'utf8')).trim();
 if (!key || /\s/.test(key)) {
   throw new Error('请提供网关签发的 Client Key。');
@@ -21,7 +28,7 @@ function request(path, options = {}, timeout = 10000) {
   return fetch(new URL(path, base), { ...options, redirect: 'error', signal: AbortSignal.timeout(timeout) });
 }
 
-if (process.argv[2] === '--check') {
+if (inputArg === '--check') {
   const unauthenticated = await request('/v1/models');
   await unauthenticated.body?.cancel();
   if (unauthenticated.status !== 401) {
@@ -39,8 +46,8 @@ if (process.argv[2] === '--check') {
 }
 
 const { default: wrtc } = await import('@roamhq/wrtc');
-const prompt = await readFile(process.argv[2] || new URL('./prompt.pcm', import.meta.url));
-if (!prompt.length || prompt.length % 2 !== 0) {
+const prompt = textMode ? null : await readFile(inputArg || new URL('./prompt.pcm', import.meta.url));
+if (prompt && (!prompt.length || prompt.length % 2 !== 0)) {
   throw new Error('音频须为非空的单声道 48 kHz PCM s16le 文件。');
 }
 const { RTCAudioSource, RTCAudioSink } = wrtc.nonstandard;
@@ -65,6 +72,8 @@ let remoteChannelCount = 0;
 let callPath;
 let signallingStatus;
 let hangupStatus;
+let textEventError;
+let silenceTimer;
 
 function handleEvent(data) {
   let event;
@@ -72,6 +81,11 @@ function handleEvent(data) {
   if (typeof event.type !== 'string') return;
   eventTypes.add(event.type);
   switch (event.type) {
+    case 'error':
+      if (textMode) {
+        textEventError = (event.error?.message || 'GPT Live 拒绝了文本事件。').replaceAll(key, '[REDACTED]');
+      }
+      break;
     case 'input_transcript.added':
       inputText += event.item?.text || '';
       break;
@@ -175,26 +189,47 @@ try {
   }
 
   capture = true;
-  const totalFrames = Math.ceil(prompt.length / (samplesPerFrame * 2)) + 100;
-  const started = performance.now();
-  for (let i = 0; i < totalFrames; i += 1) {
-    const frame = new Int16Array(samplesPerFrame);
-    for (let j = 0; j < frame.length; j += 1) {
-      const offset = (i * samplesPerFrame + j) * 2;
-      if (offset + 1 >= prompt.length) break;
-      frame[j] = prompt.readInt16LE(offset);
+  if (textMode) {
+    if (!await until(() => channel.readyState === 'open', 5000)) {
+      throw new Error('WebRTC 数据通道没有打开。');
     }
-    audioSource.onData({ samples: frame, sampleRate: rate, channelCount: 1, bitsPerSample: 16,
-                         numberOfFrames: samplesPerFrame });
-    await delay(Math.max(1, started + (i + 1) * 10 - performance.now()));
+    const silence = new Int16Array(samplesPerFrame);
+    silenceTimer = setInterval(() => {
+      audioSource.onData({ samples: silence, sampleRate: rate, channelCount: 1,
+                           bitsPerSample: 16, numberOfFrames: samplesPerFrame });
+    }, 10);
+    channel.send(JSON.stringify({
+      type: 'session.context.append',
+      channel: 'speakable',
+      content: [{ type: 'input_text', text }],
+    }));
+  } else {
+    const totalFrames = Math.ceil(prompt.length / (samplesPerFrame * 2)) + 100;
+    const started = performance.now();
+    for (let i = 0; i < totalFrames; i += 1) {
+      const frame = new Int16Array(samplesPerFrame);
+      for (let j = 0; j < frame.length; j += 1) {
+        const offset = (i * samplesPerFrame + j) * 2;
+        if (offset + 1 >= prompt.length) break;
+        frame[j] = prompt.readInt16LE(offset);
+      }
+      audioSource.onData({ samples: frame, sampleRate: rate, channelCount: 1, bitsPerSample: 16,
+                           numberOfFrames: samplesPerFrame });
+      await delay(Math.max(1, started + (i + 1) * 10 - performance.now()));
+    }
   }
-  if (!await until(() => voicedFrames >= 20 && Date.now() - lastVoiceAt >= 1600, 20000)) {
-    throw Error('Connected, but did not receive enough non-silent audio for a spoken answer.');
+
+  const receivedVoice = () => voicedFrames >= 20 && Date.now() - lastVoiceAt >= 1600;
+  await until(() => textEventError || receivedVoice(), 20000);
+  if (textEventError) throw new Error(textEventError);
+  if (!receivedVoice()) {
+    throw new Error('Connected, but did not receive enough non-silent audio for a spoken answer.');
   }
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;
 } finally {
+  clearInterval(silenceTimer);
   capture = false;
   if (callPath) {
     try {
